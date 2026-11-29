@@ -180,6 +180,10 @@ expect = [
   { target = "host", status_applied = ["MAGE_ARMOR"] },     # event seen during the run
   { target = "host", status_removed = ["FRIGHTENED"] },     # present before, gone after
   { target = "host", status_present = ["X"], status_absent = ["Y"] },
+  { target = "A", status_boosts = ["FEEBLEMIND"] },          # the status's own Boosts are ACTIVE on A at the end (its
+                             # effect, not just the status: a status landed while its boost did the wrong thing, 2026-11-29)
+  { target = "A", boosts_present = ["BlockSpellCast"], boosts_absent = ["ActionResourceConsumeMultiplier"] },
+  { target = "A", damage_type_absent = "Bludgeoning" },     # A took damage, none of it of this type (#90)
   { resource = "SpellSlot", level = 1, change = -1 },       # host by default; level 0 for non-slot resources
   { consecutive_turns = "host", count = [2, 5] },          # turns in a row right after the cast (with end_turns)
   { took_turn = "A" },

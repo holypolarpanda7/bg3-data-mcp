@@ -1475,6 +1475,17 @@ def bg3_lint_rules(layer: str, lo: int = 13, hi: int = 20, layers: list[str] | N
 
 @mcp.tool()
 @guarded
+def bg3_lint_spell_rules(layer: str, layers: list[str] | None = None) -> str:
+    """Check a mod's spells against the RULES: <suite>/rules/spells.json (saving throws, spell attack, damage dice per spell,
+    extracted from the books) - SAVE / NOSAVE / ATTACK / NOATTACK / DICE - plus NOEFFECT: a spell of the layer's own making
+    with no effect field that no Lua names (casting it does nothing). Deliberate deviations go in <suite>/lint_allow.toml."""
+    from . import spellrules
+    s, active = _testing_store(layers)
+    return spellrules.lint_spell_rules(s, active, layer)
+
+
+@mcp.tool()
+@guarded
 def bg3_lint_progressions(layer: str, layers: list[str] | None = None) -> str:
     """Static progression checks for a mod layer: invalid node UUIDs (the game silently drops those
     nodes), selectors referencing lists no layer defines, and same table+level nodes from different
