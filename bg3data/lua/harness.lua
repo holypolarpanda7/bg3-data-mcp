@@ -134,6 +134,16 @@ function T.snapshot(g, full)
             end
         end
     end)
+    pcall(function()  -- active boost types (status_boosts / boosts_present: a status's effect is live, not just the status)
+        local seen, bc = {}, Ext.Entity.Get(g).BoostsContainer
+        for k, v in pairs(bc.Boosts) do  -- entries {Type, Boosts = {boost entities}} (PTA PrismaticSpray.lua reads them the same way)
+            local name, n
+            pcall(function() name, n = tostring(v.Type), #v.Boosts end)
+            if not name and type(k) == "string" then name = k end
+            if name and (n or 0) > 0 then seen[name] = n end
+        end
+        s.boosts = seen
+    end)
     if full then
         local e = Ext.Entity.Get(g)
         s.level = Osi.GetLevel(g)

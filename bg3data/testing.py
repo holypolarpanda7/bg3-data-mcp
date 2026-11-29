@@ -535,12 +535,22 @@ def find_case(layer, case_id):
     raise ValueError(f"no test case {case_id!r} in {suite_dirs(layer)}")
 
 
+BOOST_CALL = re.compile(r"(?:^|;)\s*(?:IF\((?:[^()]|\([^()]*(?:\([^()]*\))*[^()]*\))*\)\s*:\s*)?([A-Za-z]+)\s*\(")
+
+
+def status_boost_types(store, active, status):
+    """Boost types a status grants (its Boosts field, IF() conditions stripped): the names the BoostsContainer uses."""
+    r = store.resolve(status, active)
+    text = ((r or {}).get("fields", {}).get("Boosts") or ("",))[0] or ""
+    return list(dict.fromkeys(BOOST_CALL.findall(text)))
+
+
 EXPECT_KEYS = {"target", "dead", "hp_change", "hp", "status_present", "status_absent", "status_applied", "status_applied_any",
                "status_removed", "resource", "level", "change", "cast", "acted_first", "damage_type", "note", "max_hp_change",
                "roll", "pass", "consecutive_turns", "count", "took_turn",
                "status_applied_count", "cast_count", "saves", "cast_only", "interrupt_used",
                "amount_change", "max_change", "amount", "max", "resource", "level", "skill", "ability", "damage_count", "temp_hp", "temp_hp_change", "hits", "log",
-               "summon", "moved"}
+               "summon", "moved", "status_boosts", "boosts_present", "boosts_absent", "damage_type_absent"}
 ROLL_TYPES = {"SavingThrow", "SkillCheck", "RawAbility"}
 
 
@@ -615,6 +625,11 @@ def validate(store, active, c):
     for e in c.get("expect", []):
         if "roll" in e and e["roll"] not in tags:
             errs.append(f"expect roll {e['roll']!r} isn't a rolls alias")
+        for st in e.get("status_boosts", []):
+            if not store.resolve(st, active):
+                errs.append(f"status_boosts {st} not found")
+            elif not status_boost_types(store, active, st):
+                errs.append(f"status_boosts {st} has no Boosts to check")
     for st in c.get("setup", []):
         for s in ([st.get("status")] if st.get("status") else []):
             if not store.resolve(s, active):
@@ -1276,6 +1291,22 @@ def verify(store, active, cleanup=True, wait=2.0):
         for s in e.get("status_applied", []):
             hit = any(x.get("kind") == "StatusApplied" and x.get("who") == guid and x.get("status") == s for x in events)
             row(hit, f"{s} applied to {label}")
+        have_boosts = a.get("boosts")
+        for bt in e.get("boosts_present", []):
+            row(None if have_boosts is None else bt in have_boosts, f"{label} has an active {bt} boost"
+                + (" (no boost snapshot)" if have_boosts is None else ""))
+        for bt in e.get("boosts_absent", []):
+            row(None if have_boosts is None else bt not in have_boosts, f"{label} has no active {bt} boost")
+        for st in e.get("status_boosts", []):  # the status's own Boosts are live on the target (2026-11-29: a status landed
+            # while its boost did the wrong thing - Feeblemind's Ability(Intelligence,1,20) is +1, not "set to 1")
+            if st not in (a.get("statuses") or []):
+                row(None, f"{label}: {st} is gone at the end of the run - its boosts can't be read")
+                continue
+            want = status_boost_types(store, active, st)
+            if have_boosts is None:
+                row(None, f"{label}: no boost snapshot for {st}")
+            for bt in want:
+                row(bt in (have_boosts or {}), f"{label}: {st} boost {bt} is active")
         if e.get("cast_count"):  # {spell (default the case's), by = alias, count = [lo, hi]}
             cc = e["cast_count"]
             sp = cc.get("spell", c.get("spell"))
@@ -1468,6 +1499,10 @@ def verify(store, active, cleanup=True, wait=2.0):
         if e.get("damage_type"):
             hits = [x for x in events if x.get("kind") == "Damage" and x.get("who") == guid]
             row(any(x.get("type") == e["damage_type"] for x in hits), f"{label} took {e['damage_type']} damage (seen: {sorted({x.get('type') for x in hits}) or 'none'})")
+        if e.get("damage_type_absent"):  # e.g. an extra-damage rider that must follow the weapon's type (#90)
+            hits = [x for x in events if x.get("kind") == "Damage" and x.get("who") == guid]
+            row(hits and not any(x.get("type") == e["damage_type_absent"] for x in hits),
+                f"{label} took no {e['damage_type_absent']} damage (seen: {sorted({x.get('type') for x in hits}) or 'none'})")
     if any("roll" in e for e in c.get("expect", [])):
         tallies = lua("return BG3T.rolls", timeout=30) or {}
         for e in c.get("expect", []):
@@ -2657,6 +2692,12 @@ def _expect_text(store, active, c, e):
         out.append(f"{e['consecutive_turns']} takes {lo}-{hi} turns in a row")
     if e.get("took_turn"):
         out.append(f"{e['took_turn']} gets a turn again")
+    for st in e.get("status_boosts", []):
+        out.append(f"{_name(store, active, st)}'s boosts ({', '.join(status_boost_types(store, active, st))}) are active on {who}")
+    for bt in e.get("boosts_present", []):
+        out.append(f"{who} has an active {bt} boost")
+    if e.get("damage_type_absent"):
+        out.append(f"{who} takes no {e['damage_type_absent']} damage")
     if e.get("damage_type"):
         out.append(f"{v('takes', 'take')} {e['damage_type']} damage")
     if e.get("note"):
