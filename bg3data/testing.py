@@ -538,11 +538,16 @@ def find_case(layer, case_id):
 BOOST_CALL = re.compile(r"(?:^|;)\s*(?:IF\((?:[^()]|\([^()]*(?:\([^()]*\))*[^()]*\))*\)\s*:\s*)?([A-Za-z]+)\s*\(")
 
 
+# boost functor -> the BoostType the BoostsContainer files it under, where they differ (verified in game 2026-11-29: the
+# enum has no Disadvantage; Disadvantage(AttackRoll) and Disadvantage(AllAbilities) add two "Advantage" boosts)
+BOOST_TYPE_OF = {"Disadvantage": "Advantage"}
+
+
 def status_boost_types(store, active, status):
     """Boost types a status grants (its Boosts field, IF() conditions stripped): the names the BoostsContainer uses."""
     r = store.resolve(status, active)
     text = ((r or {}).get("fields", {}).get("Boosts") or ("",))[0] or ""
-    return list(dict.fromkeys(BOOST_CALL.findall(text)))
+    return list(dict.fromkeys(BOOST_TYPE_OF.get(n, n) for n in BOOST_CALL.findall(text)))
 
 
 EXPECT_KEYS = {"target", "dead", "hp_change", "hp", "status_present", "status_absent", "status_applied", "status_applied_any",
