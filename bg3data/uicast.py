@@ -18,10 +18,10 @@ game state, never fixed sleeps; the reaction button's position is cached between
 import json
 import os
 import time
+import zlib
 
 from . import gameui, se
 
-VERSION = 9
 
 CLIENT_LIB = r"""
 if BG3UI and BG3UI.v == %d then return true end
@@ -86,6 +86,10 @@ function U.select(spell, level)
   hb.UseSlotCommand:Execute(slot)            -- a container opens its variant row ("Select Variant")
   local res = {bar = bar, index = idx}
   local entry = slot.Content
+  if var and level then                      -- a variant at a slot level takes three steps in separate frames (open the row, pick
+    res.variant, res.pending = id(var), true -- the variant, pick the level): in one frame it went off at its base level (2026-12-28)
+    return res
+  end
   if var then
     hb.UseSlotCommand:Execute(var)           -- the variant tile: closes the row and starts that variant (2026-10-29)
     res.variant = id(var)
@@ -103,6 +107,22 @@ function U.select(spell, level)
     res.level = pick.SlotLevel
   end
   return res
+end
+function U.pickVariant(spell) local _, _, _, var = U.locate(spell) if var then U.hb().UseSlotCommand:Execute(var) return true end return false end
+-- last step for a container's variant: pick its slot level once the variant row has closed
+function U.upcast(spell, level)
+  local hb = U.hb()
+  local bar, idx, slot, var = U.locate(spell)
+  local okU, up = pcall(function() return (var or slot.Content).SpellUpcast end)
+  if okU and up then for j = 1, #up do
+    if up[j].SlotLevel == level then
+      if not up[j].CanUse then break end
+      hb.LaunchUpcastCommand:Execute(up[j])
+      return {level = level}
+    end
+  end end
+  hb.ActionCancelCommand:Execute(nil)
+  return {error = "no usable slot level " .. tostring(level) .. " for the variant", bar = bar, index = idx}
 end
 -- the spellbook entry for a spell: (vm, book index) - Activated = prepared (or always available)
 function U.book(spell)
@@ -251,7 +271,8 @@ function U.where()
 end
 BG3UI = U
 return true
-""" % (VERSION, VERSION)
+"""
+CLIENT_LIB = CLIENT_LIB % ((zlib.crc32(CLIENT_LIB.encode()),) * 2)  # version = content: an edited library always replaces the loaded one
 
 SERVER_SNAPSHOT = r"""
 local h = Osi.GetHostCharacter()
@@ -628,6 +649,15 @@ def _cast(spell, target, level, clicks, reactions, timeout, snapshot, ground, lo
     sel = _c(f"return BG3UI.select({_lua(spell)}, {level if level else 'nil'})")
     if sel.get("error"):
         return {"ok": False, "error": sel["error"], "where": sel, "seconds": round(time.time() - t0, 1)}
+    if sel.pop("pending", None):
+        time.sleep(0.5)
+        if not _c(f"return BG3UI.pickVariant({_lua(spell)})"):
+            return {"ok": False, "error": "the variant row didn't open", "where": sel, "seconds": round(time.time() - t0, 1)}
+        time.sleep(0.5)
+        up = _c(f"return BG3UI.upcast({_lua(spell)}, {level})")
+        if up.get("error"):
+            return {"ok": False, "error": up["error"], "where": sel, "seconds": round(time.time() - t0, 1)}
+        sel["level"] = up["level"]
     log.append(f"hotbar: {sel['bar']} slot {sel['index']}" + (f", variant {sel['variant']}" if sel.get("variant") else "")
                + (f", slot level {sel['level']}" if sel.get("level") else "")
                + f" @{time.time() - t0:.1f}s")
