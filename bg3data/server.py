@@ -1055,6 +1055,14 @@ def bg3_test_newgame(layer: str, only: list[str] | None = None) -> str:
     return newgame.run_cases(layer, only, log=lambda m: None)
 
 
+def _detach(args, log):
+    """Start a background job that outlives this server. A thread waits for it: unreaped it would stay a zombie that looks alive."""
+    import subprocess, threading
+    p = subprocess.Popen(args, cwd=os.path.dirname(os.path.dirname(__file__)), stdout=subprocess.DEVNULL,
+                         stderr=open(log + ".err", "a"), start_new_session=True)
+    threading.Thread(target=p.wait, daemon=True).start()
+
+
 @mcp.tool()
 @se_guarded
 def bg3_test_build(layer: str, build: str, to_level: int | None = None, wait: float = 4.0, layers: list[str] | None = None,
@@ -1070,13 +1078,12 @@ def bg3_test_build(layer: str, build: str, to_level: int | None = None, wait: fl
     nothing at or below that checkpoint level changed since the checkpoint was made."""
     from . import testing
     if background:
-        import subprocess, sys
+        import sys
         log = os.path.join(sources.CACHE, "test_builds.log")
         ids = [x.strip() for x in build.split(",") if x.strip()]
         opts = (["--to", str(to_level)] if to_level else []) + (["--start", str(start_level)] if start_level else [])
-        subprocess.Popen([sys.executable, "-m", "bg3data.runbuilds", log, layer] + opts + ids, cwd=os.path.dirname(os.path.dirname(__file__)),
-                         stdout=subprocess.DEVNULL, stderr=open(log + ".err", "a"), start_new_session=True)
-        return f"started {len(ids)} build(s) in the background; progress: bg3_test_build_status (log {log})"
+        _detach([sys.executable, "-m", "bg3data.runbuilds", log, layer] + opts + ids, log)
+        return f"started {len(ids)} build(s) in the background; progress: bg3_test_build_status (log {log}); events: Monitor `python -m bg3data.jobwatch builds`"
     s, active = _testing_store(layers)
     return testing.run_build(s, active, layer, build, to_level, wait, start_level=start_level)
 
@@ -1107,16 +1114,16 @@ def bg3_gate(layer: str, action: str = "plan", builds: str = "affected", ingame:
     Script Extender code that only acts at level 19, which the matcher can't place)."""
     from . import gate
     if action == "run":
-        import subprocess, sys
-        if subprocess.run(["pgrep", "-f", "bg3data.(runbuilds|gate) "], capture_output=True).returncode == 0:
+        import sys
+        from . import jobwatch
+        if jobwatch.running("bg3data.runbuilds") or jobwatch.running("bg3data.gate", "run"):
             return "a background build batch or gate run is still running - wait for it (bg3_test_build_status / bg3_gate_status)"
         log = os.path.join(sources.CACHE, "gate", "gate.log")
         os.makedirs(os.path.dirname(log), exist_ok=True)
         args = [sys.executable, "-m", "bg3data.gate", "run", layer, "--builds", builds, "--out", log] + \
                (["--no-ingame"] if not ingame else []) + (["--post"] if post else []) + (["--start", str(start)] if start else [])
-        subprocess.Popen(args, cwd=os.path.dirname(os.path.dirname(__file__)), stdout=subprocess.DEVNULL,
-                         stderr=open(log + ".err", "a"), start_new_session=True)
-        return f"gate started in the background; progress: bg3_gate_status (log {log})"
+        _detach(args, log)
+        return f"gate started in the background; progress: bg3_gate_status (log {log}); events: Monitor `python -m bg3data.jobwatch gate`"
     if action == "plan":
         from . import deploy
         _, m, _, _ = deploy.mod_info(layer)

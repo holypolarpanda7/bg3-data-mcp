@@ -156,6 +156,11 @@ def _button(rect, which):
     return rect["x"] + b[0], rect["y"] + rect["h"] - b[1]
 
 
+def _step(msg):
+    """Progress on stderr (stdout is the JSON result): `python -m bg3data.jobwatch run -- ... publish` passes it on as it happens."""
+    print(f"{time.strftime('%H:%M:%S')} {msg}", file=sys.stderr, flush=True)
+
+
 def publish_local(layer, timeout=180):
     """Project Settings -> Publish Local; returns the pak the Toolkit wrote (checked by its mtime), with a screenshot."""
     from . import deploy
@@ -168,6 +173,7 @@ def publish_local(layer, timeout=180):
         return rect
     cfg = sources.load_config()
     _, mods_dir, _ = deploy._paths(cfg)
+    _step("packing (Publish Local)")
     pak = os.path.join(mods_dir, folder + ".pak")
     before = os.path.getmtime(pak) if os.path.exists(pak) else 0
     x, y = _button(rect, "publish_local")
@@ -228,7 +234,9 @@ def publish(layer, apply=False, timeout=300):
     if apply and want and have != want:
         return {"error": f"meta.lsx PublishHandle is {have}, but layers.json says the mod.io mod is {want} - the Toolkit would "
                          f"upload to {'a NEW mod' if have in ('', '0') else 'mod ' + have}; set PublishHandle to {want} and commit it"}
+    _step("opening the project in the Toolkit (up to ~3 min)")
     r = open_project(layer)
+    _step("project open; opening Project Settings")
     if r.get("error"):
         return r
     rect = open_settings()
@@ -253,6 +261,7 @@ def publish(layer, apply=False, timeout=300):
     c = _ps("click", x=x, y=y, title=SETTINGS)
     if c.get("error"):                  # fail now, not after `timeout`: nothing was clicked
         return {"error": f"Publish not clicked: {c['error']}", "screenshot": screenshot("publish-after"), "meta_changed": _meta_diff(layer)}
+    _step("packed; Publish clicked, uploading to mod.io")
     seen = _wait(lambda: [w["name"] for w in _ps("windows", timeout=25).get("windows", [])
                           if w["name"] not in before and "mod.io" in w["name"].lower()], timeout, 5)
     stats = _glasses_stats()
