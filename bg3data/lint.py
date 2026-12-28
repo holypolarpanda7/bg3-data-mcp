@@ -139,6 +139,46 @@ def vocabulary(store, active, layer):
 ARITY = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\(\s*(\))?")
 
 
+def honour_overrides():
+    """{entry: {field: value}} of the Honour ruleset modules (Honour, HonourX). The index leaves them out, but the game loads them
+    between the base game and the mods: a mod entry `using` its own name inherits what they changed."""
+    out = {}
+    for f in sorted(glob.glob(os.path.join(sources.CACHE, "base", "*", "Public", "Honour*", "Stats", "Generated", "Data", "*.txt"))):
+        cur = None
+        for line in open(f, encoding="utf-8-sig", errors="replace"):
+            m = re.match(r'\s*new entry "([^"]+)"', line)
+            if m:
+                cur = out.setdefault(m[1], {})
+                continue
+            m = re.match(r'\s*data "([^"]+)" "(.*)"', line)
+            if m and cur is not None:
+                cur[m[1]] = m[2]
+    return out
+
+
+def _honour_blanked(store, active, layer, rows):
+    """(name, file, field, owner layer) where the Honour ruleset blanks a field that a mod entry inherits: the layer's own entries, and
+    passives of the mods below it that the layer doesn't repair (#100: Lifedrinker's StatsFunctorContext, 2026-12-28)."""
+    base_only = [l for l in active if l == "base"]
+    mods = [l for l in active if l != "base"]
+    own = {r[0] for r in rows}
+    for name, fields in sorted(honour_overrides().items()):
+        blank = [k for k, v in fields.items() if not v]
+        if not blank:
+            continue
+        defs = [(l, f, u, json.loads(d)) for l, f, u, d in store.db.execute(
+            "SELECT layer, file, using_, data FROM stats WHERE name=? AND layer!='base' ORDER BY rank", (name,)) if l in mods]
+        if not defs or (name not in own and (store.resolve(name, active) or {}).get("type") != "PassiveData"):
+            continue
+        start = max((i for i, d in enumerate(defs) if d[2] != name), default=0)   # a full redefinition cuts the inheritance
+        if defs[start][2] != name:
+            continue
+        base = (store.resolve(name, base_only) or {}).get("fields") or {}
+        for k in blank:
+            if not any(k in d[3] for d in defs) and (base.get(k) or ("",))[0]:
+                yield name, defs[-1][1], k, defs[-1][0]
+
+
 def lint_stats(store, active, layer, limit=200):
     enums, calls, resources, names, known_fields, desc_only = vocabulary(store, active, layer)
     rows = store.db.execute("SELECT name, type, file, using_, data FROM stats WHERE layer=? ORDER BY file, name", (layer,)).fetchall()
@@ -157,8 +197,29 @@ def lint_stats(store, active, layer, limit=200):
     zero_param = {n for n, at in store.db.execute("SELECT name, attrs FROM staticdata WHERE kind='KhnFunction'")
                   if not (json.loads(at or "{}").get("args") or "").strip()}
 
+    for name, file, k, owner in _honour_blanked(store, active, layer, rows):
+        add("HONOUR", name, file, f"the Honour ruleset blanks {k} and {owner}'s entry inherits that (`using` itself, {k} not set): "
+                                  f"set {k} explicitly")
     for name, typ, file, using, data in rows:
         f = _fields(data)
+        # an upcast version without RootSpellID isn't tied to its base spell: inside a container the hotbar offers only the base level
+        # (#103: Spirit Shroud's _4.._9; confirmed in game 2026-12-28)
+        up = re.match(r"(.+)_([2-9])$", name) if typ == "SpellData" else None
+        if up and up[1] in names:
+            rf = (store.resolve(name, active) or {}).get("fields") or {}
+            bf = (store.resolve(up[1], active) or {}).get("fields") or {}
+            if bf.get("SpellContainerID", ("",))[0] and rf.get("PowerLevel", ("",))[0] == up[2] and not rf.get("RootSpellID", ("",))[0] \
+                    and "SpellSlot" in rf.get("UseCosts", ("",))[0]:   # not a class feature's level-2 form (Transmuter's Stone)
+                add("ROOT", name, file, f"upcast version of {up[1]} without RootSpellID: a container child can't be upcast from the hotbar")
+        # several projectiles / explosions of one cast resolve in the same tick, before a marker status exists: every one passes the
+        # check (#98 Meteor Swarm dealt its damage per meteor; 2026-12-28)
+        if typ == "SpellData":
+            for fld in ("SpellSuccess", "SpellFail"):
+                v = f.get(fld) or ""
+                for st in re.findall(r"IF\(not HasStatus\('(\w+)'[^:]*\):DealDamage", v):
+                    if f"ApplyStatus({st}," in v.replace(" ", ""):
+                        add("ONCE", name, file, f"{fld} limits damage with HasStatus('{st}') set by the same cast: hits that land in one tick all "
+                                                "pass - put the damage in a status with StackType Ignore")
         if using and using != name and using not in names:
             add("REF", name, file, f"using '{using}' doesn't exist")
         cs = f.get("ContainerSpells") if typ == "SpellData" else None
@@ -430,7 +491,7 @@ def lint_stats(store, active, layer, limit=200):
     head = (f"stats lint for {layer}: {len(rows)} entries, {len(issues)} issue(s)"
             + (" (" + ", ".join(f"{v} {k}" for k, v in sorted(by_kind.items())) + ")" if issues else " - clean")
             + f"; vocabulary from {'+'.join(l for l in active if l != layer)}")
-    lines = [head, "  ENUM/CALL/FIELD = value, name or field no other layer uses (likely silently dropped); REF = missing entry; RES = unknown resource; SPELL = spell that can't resolve (or whose area can't); SIZE = container too big to load; ICON = icon nothing else uses; TEXT = name/description handle with no text; TPL = root template reference that doesn't exist; FEAT = feat prerequisite the engine ignores or can't match; PICKER = a spell that opens another spell's variant picker (or a wrong-level one); KHN = a .khn that would crash the game at load"]
+    lines = [head, "  ENUM/CALL/FIELD = value, name or field no other layer uses (likely silently dropped); REF = missing entry; RES = unknown resource; SPELL = spell that can't resolve (or whose area can't); SIZE = container too big to load; ICON = icon nothing else uses; TEXT = name/description handle with no text; TPL = root template reference that doesn't exist; FEAT = feat prerequisite the engine ignores or can't match; PICKER = a spell that opens another spell's variant picker (or a wrong-level one); KHN = a .khn that would crash the game at load; HONOUR = field blanked by the Honour ruleset; ROOT = upcast version not tied to its base; ONCE = once-per-cast check that can't work"]
     lines += [f"  {kind:4} {name} [{file}]: {msg}" for kind, name, file, msg in issues[:limit]]
     if len(issues) > limit:
         lines.append(f"  ... {len(issues) - limit} more")

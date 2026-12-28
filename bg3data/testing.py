@@ -565,6 +565,8 @@ def validate(store, active, c):
     for k in ("id", "title"):
         if not c.get(k):
             errs.append(f"missing `{k}`")
+    if any(not isinstance(cs, dict) for cs in c.get("casts", [])):
+        return errs + ['casts: every entry must be a table, e.g. { spell = "Target_X", target = "A" }']
     aliases = ({"host"} | {s.get("as") for s in c.get("spawn", [])}
                | {cs["summon_as"] for cs in c.get("casts", []) if cs.get("summon_as")})
     if c.get("mode") == "ai":
@@ -850,7 +852,7 @@ Osi.LeaveCombat(h) return true""")
     # recorder, safety watch and initiative boost go first, creatures spawn NEUTRAL, get their setup, and
     # only then switch to their real faction and enter combat.
     code = [f"BG3T.safety.floor={floor}; BG3T.safety.enabled={'true' if c.get('safety', True) else 'false'}; "
-            "local since=BG3T.seq; BG3T.recording=true; local r={}"]
+            "local since=BG3T.seq; BG3T.recording=true; local r={}; local why={}"]
     if first:
         code.append("BG3T.grant(BG3T.host(), 'Initiative(50)')")
     for i, s in enumerate(spawns):
@@ -863,7 +865,7 @@ Osi.LeaveCombat(h) return true""")
         a_ = se._lua_string(s["as"])
         if s.get("companion"):  # a real party member, borrowed for the case
             g_ = COMPANIONS.get(s["companion"], s["companion"])
-            code.append(f"r[{a_}]=BG3T.borrow({a_},{se._lua_string(g_)},{dx:.2f},{dz:.2f})")
+            code.append(f"r[{a_}],why[{a_}]=BG3T.borrow({a_},{se._lua_string(g_)},{dx:.2f},{dz:.2f})")
             continue
         code.append(f"r[{a_}]=BG3T.spawn({a_},{se._lua_string(tpl)},{se._lua_string(FACTIONS['neutral'])},{dx:.2f},{dz:.2f})")
         if s.get("hp") is not None:
@@ -874,13 +876,14 @@ Osi.LeaveCombat(h) return true""")
             code.append(f"BG3T.addPassive({_who(st_)}, {se._lua_string(st_['passive'])})")
         if st_.get("max_hp") and st_.get("target", "host") == "host":
             code.append(f"BG3T.grant(BG3T.host(), 'IncreaseMaxHP({int(st_['max_hp'])})')")
-    code.append("return {r=r, since=since}")
+    code.append("return {r=r, since=since, why=why}")
     res = lua("; ".join(code), timeout=30)
     spawned, since = res.get("r") or {}, res["since"]
     missing = [s["as"] for s in spawns if not (spawned or {}).get(s["as"])]
     if missing:
         lua("BG3T.cleanup(); return true")
-        raise RuntimeError(f"spawn failed for {missing}")
+        why = res.get("why") if isinstance(res.get("why"), dict) else {}
+        raise RuntimeError(f"spawn failed for {missing}" + "".join(f"; {a}: {why[a]}" for a in missing if why.get(a)))
     timing.wait(0.4)  # boosts (initiative, max HP) apply on the next tick (a frame; was 1.2 s)
     # a spawn in water/fire/grease carries the surface's statuses into the case (Wet halves Fire damage): move it clear
     if spawns and c.get("dry_spawns", True):
