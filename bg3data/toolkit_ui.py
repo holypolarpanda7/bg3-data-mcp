@@ -199,6 +199,18 @@ def _gate_green(layer):
     return head, bool(r and r.get("ok")), (r or {}).get("desc", "not gated")
 
 
+def signed_out(shot):
+    """True when Project Settings shows "Authenticate" (no mod.io sign-in) instead of "Logout" in its top right button: Publish then
+    stays greyed out after Publish Local and the click does nothing (2026-12-28). The window has no readable control names, so this
+    looks at the picture: "Authenticate" is wide enough to put light text at the button's left end, "Logout" is not."""
+    from PIL import Image
+    im = Image.open(shot).convert("L")
+    x0, y0 = im.width - 98, 50          # the button is anchored to the right edge
+    if im.size[0] < 800 or not all(60 < im.getpixel((x, y)) < 130 for x in range(x0 - 8, im.width - 20, 6) for y in (45, 72)):
+        return False                    # not the button: a progress bar ("Building Mod Hash") or another window is over it
+    return sum(im.getpixel((x, y)) > 170 for x in range(x0, x0 + 13) for y in range(y0, y0 + 18)) >= 5
+
+
 def publish(layer, apply=False, timeout=300):
     """Project Settings -> Publish (mod.io). Dry run unless apply=True: opens the project and the settings, saves a screenshot
     of what would be published, and stops. With apply: needs a GREEN gate on HEAD, clicks Publish, and waits for the browser to
@@ -226,6 +238,9 @@ def publish(layer, apply=False, timeout=300):
     if not apply:
         return {"dry_run": True, "project": name, "gate": f"{'GREEN' if green else 'not green'} at {head[:10]} ({desc})",
                 "screenshot": shot, "note": "check name, description, version and thumbnail in the screenshot; apply=True publishes"}
+    if shot and signed_out(shot):
+        return {"error": "the Toolkit is signed out of mod.io: the user has to click Authenticate in Project Settings and sign in, "
+                         "then run this again (nothing was packed or uploaded)", "screenshot": shot}
     # Publish stays disabled until the project was packed in this session (seen 2026-10-07): Publish Local first
     pl = publish_local(layer)
     if pl.get("error"):
