@@ -1789,6 +1789,17 @@ def _list_passives(store, active, uuid):
     return out
 
 
+def story_passives(active):
+    """Passives a layer's own Osiris goals add to the party (AddPassive in Story/RawFiles/Goals), at any time - e.g. dnd55e 4.16
+    re-adds MulticlassSpellSlotFix after every level-up, which no progression node explains (2026-12-28)."""
+    out = set()
+    for layer in active:
+        for f in glob.glob(os.path.join(sources.CACHE, "mods", str(layer), "Mods", "*", "Story", "RawFiles", "Goals", "*.txt")):
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                out.update(re.findall(r'\bAddPassive\([^,)]*,\s*"([^"]+)"', fh.read()))
+    return out
+
+
 def passive_delta(store, active, before, after, tables, L, char_level, races, extra_ok=(), statuses=()):
     """Passives gained and lost in one level-up, against what the level grants: a gained passive must be added by a class /
     subclass node at L or a race node at the character level, or come from a choice on this level's screen (a SelectPassives list,
@@ -1971,7 +1982,7 @@ def run_build(store, active, layer, build_id, to_level=None, wait=4.0, start_lev
             tables = {"class": me["class_table"], "sub": me.get("subclass_table")}
             bad += screen_vs_data(store, active, tables, me["level"], r.get("screen"))
             bad += passive_delta(store, active, p_before, st1["passives"], tables, me["level"], st1["level"], st1.get("races"),
-                                 b.get("known_passives") or (), st1.get("statuses") or ())
+                                 [*(b.get("known_passives") or ()), *story_passives(active)], st1.get("statuses") or ())
         # what the level-up screen offered: a spell choice that skips levels the character can cast (Apotheosis Sorcerer 13
         # offered only level 7 - found by the user in game 2026-10-05, no check caught it)
         top = lua("local m = 0 for u, es in pairs(Ext.Entity.Get(Osi.GetHostCharacter()).ActionResources.Resources) do "
