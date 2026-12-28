@@ -220,6 +220,13 @@ def lint_stats(store, active, layer, limit=200):
                     if f"ApplyStatus({st}," in v.replace(" ", ""):
                         add("ONCE", name, file, f"{fld} limits damage with HasStatus('{st}') set by the same cast: hits that land in one tick all "
                                                 "pass - put the damage in a status with StackType Ignore")
+        # a permanent status without StackId, applied again on every rest/turn, is added next to the old one each time (PTA's Boon of
+        # Truesight: the base game's TRUESIGHT has none, a dozen icons after a few rests; Nexus 2026-12-13)
+        if typ == "PassiveData" and re.search(r"OnLongRest|OnShortRest|OnTurn|OnCombatStarted", f.get("StatsFunctorContext") or ""):
+            for cond, st in re.findall(r"(IF\([^;]*?\):)?ApplyStatus\((?:SELF,\s*)?(\w+),[^;]*?-1\)", f.get("StatsFunctors") or ""):
+                sf = (store.resolve(st, active) or {}).get("fields") or {}
+                if sf and not sf.get("StackId", ("",))[0] and f"HasStatus('{st}'" not in cond and f"RemoveStatus(SELF,{st})" not in f["StatsFunctors"]:
+                    add("RESTACK", name, file, f"applies {st} again on every {f['StatsFunctorContext']}, but {st} has no StackId: copies pile up")
         for m in re.finditer(r"UnlockSpellVariant\([^;]*?\b(Spell(?:Power)?LevelEqual\w*)", f.get("Boosts") or ""):
             add("VARIANT", name, file, f"{m[1]} in an UnlockSpellVariant condition never passes (it reads the hit, a variant has none): "
                                        "use IsSpellLevel(n) (probed in game 2026-12-28)")
@@ -494,7 +501,7 @@ def lint_stats(store, active, layer, limit=200):
     head = (f"stats lint for {layer}: {len(rows)} entries, {len(issues)} issue(s)"
             + (" (" + ", ".join(f"{v} {k}" for k, v in sorted(by_kind.items())) + ")" if issues else " - clean")
             + f"; vocabulary from {'+'.join(l for l in active if l != layer)}")
-    lines = [head, "  ENUM/CALL/FIELD = value, name or field no other layer uses (likely silently dropped); REF = missing entry; RES = unknown resource; SPELL = spell that can't resolve (or whose area can't); SIZE = container too big to load; ICON = icon nothing else uses; TEXT = name/description handle with no text; TPL = root template reference that doesn't exist; FEAT = feat prerequisite the engine ignores or can't match; PICKER = a spell that opens another spell's variant picker (or a wrong-level one); KHN = a .khn that would crash the game at load; HONOUR = field blanked by the Honour ruleset; ROOT = upcast version not tied to its base; ONCE = once-per-cast check that can't work; VARIANT = spell-variant condition that never passes"]
+    lines = [head, "  ENUM/CALL/FIELD = value, name or field no other layer uses (likely silently dropped); REF = missing entry; RES = unknown resource; SPELL = spell that can't resolve (or whose area can't); SIZE = container too big to load; ICON = icon nothing else uses; TEXT = name/description handle with no text; TPL = root template reference that doesn't exist; FEAT = feat prerequisite the engine ignores or can't match; PICKER = a spell that opens another spell's variant picker (or a wrong-level one); KHN = a .khn that would crash the game at load; HONOUR = field blanked by the Honour ruleset; ROOT = upcast version not tied to its base; ONCE = once-per-cast check that can't work; VARIANT = spell-variant condition that never passes; RESTACK = permanent status without StackId re-applied on every rest/turn"]
     lines += [f"  {kind:4} {name} [{file}]: {msg}" for kind, name, file, msg in issues[:limit]]
     if len(issues) > limit:
         lines.append(f"  ... {len(issues) - limit} more")

@@ -80,6 +80,14 @@ def _focus_game_script():
     return "foreground" in (r.stdout or "") and "not" not in (r.stdout or "")
 
 
+def unfreeze_console():
+    """End a text selection in the Script Extender console, which freezes the game while it lasts. True when there was one."""
+    ps = os.path.join(os.path.dirname(__file__), "ps", "unfreeze_console.ps1")
+    r = platform.run_win(["powershell.exe" if platform.IS_WSL else "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                          "-File", platform.to_win(ps)], timeout=30)
+    return "unfrozen" in (r.stdout or "")
+
+
 def press_key(vk=0x0D):
     """Post a key to the game window (no focus needed). Dismisses the splash screen."""
     ps = os.path.join(os.path.dirname(__file__), "ps", "postkey.ps1")
@@ -1826,6 +1834,7 @@ return {pressed = ok, why = ok and "" or "the Load Game command failed"}""" % (_
     # no old session, so the box check used to be skipped and Enter was pressed every 1.5 s at it). Message boxes are cleared with
     # dismiss_dialog (acknowledge-only boxes, e.g. [ForceUpdate]); a Mod Verification box goes through _modverify_gate.
     old_session, accepted = not from_menu, False
+    tamper = 0.0      # when Accept of the modded-save warning was last clicked
     while time.time() - t0 < timeout:
         timing.wait(1.5)
         shown = screen() or []
@@ -1840,6 +1849,12 @@ return {pressed = ok, why = ok and "" or "the Load Game command failed"}""" % (_
             dismiss_dialog()
             continue
         lv = host_level()
+        if lv is None and not shown and time.time() - t0 > 15 and time.time() - tamper > 8:
+            # "The savegame has detected tampering or corruption" (modded saves) is no message box and has no screen name: the load
+            # stops at 75% until its Accept is clicked (2026-12-28). On the bare loading screen the click does nothing.
+            from .newgame import TAMPER_ACCEPT
+            click_frac(*TAMPER_ACCEPT)
+            tamper = time.time()
         if old_session:
             if lv is None:
                 old_session = False
