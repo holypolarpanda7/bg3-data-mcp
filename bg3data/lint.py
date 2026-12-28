@@ -220,6 +220,9 @@ def lint_stats(store, active, layer, limit=200):
                     if f"ApplyStatus({st}," in v.replace(" ", ""):
                         add("ONCE", name, file, f"{fld} limits damage with HasStatus('{st}') set by the same cast: hits that land in one tick all "
                                                 "pass - put the damage in a status with StackType Ignore")
+        for m in re.finditer(r"UnlockSpellVariant\([^;]*?\b(Spell(?:Power)?LevelEqual\w*)", f.get("Boosts") or ""):
+            add("VARIANT", name, file, f"{m[1]} in an UnlockSpellVariant condition never passes (it reads the hit, a variant has none): "
+                                       "use IsSpellLevel(n) (probed in game 2026-12-28)")
         if using and using != name and using not in names:
             add("REF", name, file, f"using '{using}' doesn't exist")
         cs = f.get("ContainerSpells") if typ == "SpellData" else None
@@ -491,7 +494,7 @@ def lint_stats(store, active, layer, limit=200):
     head = (f"stats lint for {layer}: {len(rows)} entries, {len(issues)} issue(s)"
             + (" (" + ", ".join(f"{v} {k}" for k, v in sorted(by_kind.items())) + ")" if issues else " - clean")
             + f"; vocabulary from {'+'.join(l for l in active if l != layer)}")
-    lines = [head, "  ENUM/CALL/FIELD = value, name or field no other layer uses (likely silently dropped); REF = missing entry; RES = unknown resource; SPELL = spell that can't resolve (or whose area can't); SIZE = container too big to load; ICON = icon nothing else uses; TEXT = name/description handle with no text; TPL = root template reference that doesn't exist; FEAT = feat prerequisite the engine ignores or can't match; PICKER = a spell that opens another spell's variant picker (or a wrong-level one); KHN = a .khn that would crash the game at load; HONOUR = field blanked by the Honour ruleset; ROOT = upcast version not tied to its base; ONCE = once-per-cast check that can't work"]
+    lines = [head, "  ENUM/CALL/FIELD = value, name or field no other layer uses (likely silently dropped); REF = missing entry; RES = unknown resource; SPELL = spell that can't resolve (or whose area can't); SIZE = container too big to load; ICON = icon nothing else uses; TEXT = name/description handle with no text; TPL = root template reference that doesn't exist; FEAT = feat prerequisite the engine ignores or can't match; PICKER = a spell that opens another spell's variant picker (or a wrong-level one); KHN = a .khn that would crash the game at load; HONOUR = field blanked by the Honour ruleset; ROOT = upcast version not tied to its base; ONCE = once-per-cast check that can't work; VARIANT = spell-variant condition that never passes"]
     lines += [f"  {kind:4} {name} [{file}]: {msg}" for kind, name, file, msg in issues[:limit]]
     if len(issues) > limit:
         lines.append(f"  ... {len(issues) - limit} more")

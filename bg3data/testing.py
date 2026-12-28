@@ -801,7 +801,8 @@ def stage(store, active, layer, case_id):
         for s in c.get("setup", []):
             name = s.get("status") or s.get("passive")
             r = store.resolve(name, active) if name else None
-            boosts = str(((r or {}).get("fields") or {}).get("Boosts", ("",))[0])
+            boosts = str(((r or {}).get("fields") or {}).get("Boosts", ("",))[0]) or str(s.get("boost") or "")
+            name = name or "boost"
             if f"UnlockSpell({c['spell']}" in boosts.replace(" ", ""):
                 granter = name
         if src is None and granter:

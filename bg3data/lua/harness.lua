@@ -361,6 +361,7 @@ function T.revive(g)
     for _, s in ipairs({ "DOWNED", "UNCONSCIOUS", "KNOCKED_OUT" }) do
         if Osi.HasActiveStatus(g, s) == 1 then pcall(Osi.RemoveStatus, g, s) end
     end
+    if Osi.IsDead(g) == 1 then pcall(Osi.Resurrect, g) end  -- a corpse for a revive case whose spell failed (2026-12-28: stayed dead)
     pcall(Osi.SetHitpointsPercentage, g, 100)
     pcall(function()
         local e = Ext.Entity.Get(g)
