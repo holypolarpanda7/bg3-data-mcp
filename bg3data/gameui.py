@@ -80,6 +80,14 @@ def _focus_game_script():
     return "foreground" in (r.stdout or "") and "not" not in (r.stdout or "")
 
 
+def unfreeze_console():
+    """End a text selection in the Script Extender console, which freezes the game while it lasts. True when there was one."""
+    ps = os.path.join(os.path.dirname(__file__), "ps", "unfreeze_console.ps1")
+    r = platform.run_win(["powershell.exe" if platform.IS_WSL else "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                          "-File", platform.to_win(ps)], timeout=30)
+    return "unfrozen" in (r.stdout or "")
+
+
 def press_key(vk=0x0D):
     """Post a key to the game window (no focus needed). Dismisses the splash screen."""
     ps = os.path.join(os.path.dirname(__file__), "ps", "postkey.ps1")

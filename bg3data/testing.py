@@ -3131,6 +3131,8 @@ def _restart(deploy_layer=None, launch=True, timeout=300, save=None):
                            f"({time.time() - t0:.0f}s after launch), a hung module/save load. Suspect the last deploy "
                            "(stats/.khn/Lua); bisect it. The game was left running - restart kills it.")
                 return "\n".join(log)
+            if time.time() - t0 > 40 and gameui.unfreeze_console():
+                log.append("a text selection in the Script Extender console had frozen the game: ended it")
             note = _unstick_menu(log, relaunched, load_title=load_title)
             if note == "load_failed":
                 log.append("stopped: the harness save wasn't loaded and nothing was pressed; the game is at the main menu")
