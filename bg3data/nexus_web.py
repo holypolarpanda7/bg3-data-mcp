@@ -9,6 +9,7 @@ Edit pages (Nexus 2026 layout): https://www.nexusmods.com/games/<game>/mods/<id>
 permissions | documents | files | requirements | articles. The forms are React (headless UI): values are written through the
 native value setter + input/change events so React sees them, then Save is clicked and the page re-read to verify.
 """
+import html
 import json
 import os
 import subprocess
@@ -292,6 +293,8 @@ def diff(layer, b=None):
     norm = lambda v: (v or "").replace("[/*]", "").replace("\r\n", "\n").strip()   # the editor closes list items with [/*]
     changes = {k: (live.get(k), spec[k]) for k in ("name", "version", "author", "summary", "description")
                if spec.get(k) is not None and norm(spec[k]) != norm(live.get(k))}
+    # a pulled spec holds HTML entities ("Baldur&#039;s"), the page's rows don't: the same requirement read as removed + added
+    key = lambda r: html.unescape(r["name"]).strip().lower()
     lr, sr = live["requirements"], spec.get("requirements", {})
     req = {}
     if not any(lr.get(k) for k in ("nexus", "external", "files")) and any(sr.get(k) for k in ("nexus", "external")):
@@ -301,17 +304,17 @@ def diff(layer, b=None):
     if sr.get("method") and sr["method"] != lr["method"]:
         req["method"] = (lr["method"], sr["method"])
     for kind in ("nexus", "external"):
-        have = {r["name"].strip().lower() for r in lr.get(kind, [])}
-        want = [r for r in sr.get(kind, []) if r["name"].strip().lower() not in have]
+        have = {key(r) for r in lr.get(kind, [])}
+        want = [r for r in sr.get(kind, []) if key(r) not in have]
         if want:
             req[f"add_{kind}"] = want
-        names = {r["name"].strip().lower() for r in sr.get(kind, [])}
-        extra = [r["name"] for r in lr.get(kind, []) if r["name"].strip().lower() not in names]
+        names = {key(r) for r in sr.get(kind, [])}
+        extra = [r["name"] for r in lr.get(kind, []) if key(r) not in names]
         if extra:
             req[f"remove_{kind}"] = extra
         seen, dup = set(), []
         for r in lr.get(kind, []):
-            k_ = r["name"].strip().lower()
+            k_ = key(r)
             if k_ in seen:
                 dup.append(r["name"])
             seen.add(k_)
