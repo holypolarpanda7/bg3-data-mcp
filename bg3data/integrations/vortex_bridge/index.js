@@ -109,9 +109,17 @@ function main(context) {
       'POST /check-updates': async (b) => {
         const g = gameId();
         const mods = b.mod ? { [findMod(g, b.mod)]: modsOf(g)[findMod(g, b.mod)] } : modsOf(g);
+        // Vortex swallows a failed check (an expired login leaves every mod's old "newest version" in place), so say so
+        const notes = () => (((state().session || {}).notifications || {}).notifications || []);
+        const seen = new Set(notes().map(n => `${n.id}|${n.createdTime}`));
         if (api.emitAndAwait) await api.emitAndAwait('check-mods-version', g, mods, true);
         else await new Promise((res) => { api.events.emit('check-mods-version', g, mods, true); setTimeout(res, 8000); });
-        return status();
+        const text = (n) => [n.title, n.message].filter(Boolean).join(': ');
+        const loggedIn = !!((((state().confidential || {}).account || {}).nexus) || {}).OAuthCredentials
+          || !!((((state().confidential || {}).account || {}).nexus) || {}).APIKey;
+        const problems = notes().filter(n => !seen.has(`${n.id}|${n.createdTime}`) || /log(ged)? ?in|token/i.test(text(n)))
+          .filter(n => ['error', 'warning'].includes(n.type) || /log(ged)? ?in|token/i.test(text(n))).map(text);
+        return { ...status(), nexusLoggedIn: loggedIn, checkProblems: problems };
       },
       // download a mod's newest file: Premium downloads directly; otherwise Vortex opens the Nexus files page for one click
       'POST /update': async (b) => {

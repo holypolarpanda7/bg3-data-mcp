@@ -336,6 +336,16 @@ def update(store, layer, apply=False, log=print):
     return "\n".join(out)
 
 
+def login_trouble(chk):
+    """Why a bridge check-updates answer can't be trusted (Vortex not logged in to Nexus / token expired), or None."""
+    if chk.get("nexusLoggedIn") is False:
+        return "not logged in to Nexus Mods"
+    for p in chk.get("checkProblems") or []:
+        if re.search(r"log(ged)?\s?in|token|unauthori[sz]ed", p, re.I):
+            return p[:160]
+    return None
+
+
 def fetch(store, layer, apply=False, wait_s=900, log=print):
     """Get each dependency's newest release from Nexus THROUGH VORTEX (its own Nexus login - no API key here), then update.
 
@@ -367,6 +377,10 @@ def fetch(store, layer, apply=False, wait_s=900, log=print):
         chk = vortex.action("check-updates", src)
         if chk.get("error"):
             out.append(f"  {dep_m['name']}: Nexus update check failed: {chk['error']}")
+            continue
+        trouble = login_trouble(chk)
+        if trouble:   # Vortex answers with the version it knew before (2026-12-28: 4.14.10.1 "newest", 4.16.0.0 was out)
+            out.append(f"  {dep_m['name']}: UNKNOWN - Vortex couldn't ask Nexus ({trouble}). Log Vortex in to Nexus Mods again, then retry")
             continue
         m = next((x for x in chk.get("mods") or [] if x["id"] == src), mods[src])
         nx = m.get("nexus") or {}

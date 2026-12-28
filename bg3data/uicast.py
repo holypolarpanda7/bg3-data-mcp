@@ -326,7 +326,7 @@ def _poll(fn, timeout, every=0.1):
 
 def _hover_target(uuid, log):
     """Move the mouse over `uuid` and confirm with the game's picking that it is the hovered object; returns the fractions."""
-    for dy in (0.8, 1.3, 0.4, 1.8):
+    for dy in (0.8, 1.3, 0.4, 1.8, 0.15):   # the last for a body on the ground
         p = _c(f"return BG3UI.aim({_lua(uuid)}, {dy})")
         if not p:
             continue
@@ -647,7 +647,8 @@ def _cast(spell, target, level, clicks, reactions, timeout, snapshot, ground, lo
         if not pos:
             _c("BG3UI.cancel() return true")
             return {"ok": False, "error": "couldn't hover the target (" + "; ".join(log) + ")", "seconds": round(time.time() - t0, 1)}
-        for n in range(1, (clicks or 6) + 1):
+        carried = _c(f"return Ext.Stats.Get({_lua(spell)}).SpellType == 'Teleportation'")   # Revivify, Telekinesis: creature, then destination
+        for n in range(1, (1 if carried else clicks or 6) + 1):
             gameui._fast(f"click {pos[0]:.5f} {pos[1]:.5f} L 1")
             if clicks and n < clicks:
                 continue
@@ -655,6 +656,23 @@ def _cast(spell, target, level, clicks, reactions, timeout, snapshot, ground, lo
             if started:
                 break
         log.append(f"{n} click(s) on the target @{time.time() - t0:.1f}s")
+        if carried:   # casting() is already true while it waits for the destination
+            started = False
+            time.sleep(0.4)
+            for dx, dz in ((-3, 0), (0, 3), (0, -3), (3, 0), (-2, 2), (2, -2)):   # free spots around the caster ("Target is blocked!" keeps it waiting)
+                spot = se.eval_lua(f"local h=GetHostCharacter(); local x,y,z=Osi.GetPosition(h); return {{Osi.FindValidPosition(x+({dx}),y,z+({dz}),1,h,1)}}",
+                                   "server", timeout=10).get("result")
+                pos = _hover_ground(spot, log) if isinstance(spot, list) and len(spot) == 3 else None
+                if not pos:
+                    continue
+                gameui._fast(f"click {pos[0]:.5f} {pos[1]:.5f} L 1")
+                started = bool(_poll(lambda: not _c("return BG3UI.casting()"), 6.0, 0.2))   # over = it went off; still aiming = refused
+                if started:
+                    log.append(f"destination {[round(v, 1) for v in spot]} accepted @{time.time() - t0:.1f}s")
+                    break
+            if not started:
+                _c("BG3UI.cancel() return true")
+                return {"ok": False, "error": "no destination was accepted", "steps": log, "seconds": round(time.time() - t0, 1)}
     else:
         started = _poll(lambda: _c("return BG3UI.casting() or BG3UI.prompt() ~= nil"), 1.5, 0.1)
     if aim and not started:
